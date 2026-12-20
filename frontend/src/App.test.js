@@ -1,8 +1,10 @@
-import { render, screen } from '@testing-library/react';
-import App from './App';
+import { render, screen } from "@testing-library/react";
+import App from "./App";
 
-test('renders welcome message', () => {
+test("renders VULKN login screen when unauthenticated", () => {
+  localStorage.clear();
   render(<App />);
-  const heading = screen.getByText(/welcome to/i);
-  expect(heading).toBeInTheDocument();
+  expect(screen.getByText(/VULKN/i)).toBeInTheDocument();
+  expect(screen.getByPlaceholderText(/operator@vulkn\.dev/i)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Create Account/i })).toBeInTheDocument();
 });

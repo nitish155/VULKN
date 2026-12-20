@@ -9,7 +9,7 @@ on:
 jobs:
 
   backend-test:
-    name: Backend & Scanner Tests
+    name: Backend, AI & Scanner Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -28,22 +28,36 @@ jobs:
 
       - name: Check Python syntax
         run: |
-          python -m compileall -q .
+          python -m compileall -q auth_service orchestrator report_generator routers scanners ai_service main.py database.py models.py tasks.py tests
 
-      - name: Run tests
+      - name: Run pytest suite
         run: |
-          pip install pytest httpx
           pytest tests/ -v --tb=short
-          exit_code=$?
-          if [ "$exit_code" -eq 5 ]; then
-            echo "No tests yet - skipping"
-            exit 0
-          fi
-          exit "$exit_code"
 
-      - name: Health check - verify FastAPI imports
-        run: |
-          python -c "from fastapi import FastAPI; print('FastAPI OK')"
+  frontend-build-test:
+    name: Frontend Build & Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run frontend tests
+        working-directory: frontend
+        run: CI=true npm test -- --watchAll=false
+
+      - name: Build production bundle
+        working-directory: frontend
+        run: CI=true npm run build
 
   docker-validate:
     name: Validate Docker Compose
@@ -53,18 +67,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Install Docker Compose
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y docker-compose
-
       - name: Create .env from example
-        run: |
-          cp .env.example .env
-          echo "POSTGRES_DB=vulkn" >> .env
-          echo "POSTGRES_USER=vulkn_user" >> .env
-          echo "POSTGRES_PASSWORD=testpass" >> .env
+        run: cp .env.example .env
 
-      - name: Validate docker-compose syntax
+      - name: Validate docker-compose configs
         run: |
-          docker-compose -f infra/docker-compose.dev.yml config
+          docker compose -f infra/docker-compose.dev.yml --env-file .env config > /dev/null
+          docker compose -f infra/docker-compose.yml --env-file .env config > /dev/null

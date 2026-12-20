@@ -1,0 +1,24 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends nmap && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY main.py database.py models.py tasks.py ./
+COPY auth_service ./auth_service
+COPY orchestrator ./orchestrator
+COPY report_generator ./report_generator
+COPY routers ./routers
+COPY scanners ./scanners
+COPY ai_service/__init__.py ./ai_service/__init__.py
+COPY ai_service/nlp_analyzer.py ./ai_service/nlp_analyzer.py
+COPY ai_service/severity.py ./ai_service/severity.py
+
+EXPOSE 8000
+
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

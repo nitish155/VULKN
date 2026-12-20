@@ -1,8 +1,10 @@
-import requests
 import time
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
+import requests
 import urllib3
 from bs4 import BeautifulSoup
-from urllib.parse import urlparse, parse_qs, urlencode, urlunparse, urljoin
+
+from scanners.utils import build_snippet, dedupe_findings, extract_form_details
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
@@ -22,12 +24,12 @@ SQL_ERRORS = [
     "sql syntax error",
     "sqlserver error",
     "microsoft ole db provider for odbc drivers error",
-    "microsoft ole db provider for sql server error"
+    "microsoft ole db provider for sql server error",
 ]
 
 PAYLOADS = [
-    "'",        
-    "\"",      
+    "'",
+    "\"",
     "'))",
     "' OR '1'='1",
     "\" OR \"1\"=\"1",
@@ -36,40 +38,65 @@ PAYLOADS = [
     "1' ORDER BY 1--+",
     "1' AND SLEEP(5)--",
     "'; WAITFOR DELAY '0:0:5'--",
-    "1; SELECT pg_sleep(5)--"
+    "1; SELECT pg_sleep(5)--",
 ]
 
-def get_form_details(form):
-    details = {}
-    action = form.attrs.get("action", "").lower()
-    method = form.attrs.get("method", "get").lower()
-    inputs = []
 
-    for input_tag in form.find_all("input"):
-        input_type = input_tag.attrs.get("type", "text")
-        input_name = input_tag.attrs.get("name")
-        input_value = input_tag.attrs.get("value", "")
-        if input_name:
-            inputs.append({"type": input_type, "name": input_name, "value": input_value})
+def _check_sqli_response(
+    response: requests.Response,
+    duration: float,
+    payload: str,
+    request_url: str,
+    request_method: str,
+    context_label: str,
+) -> list[dict]:
+    findings = []
+    res_text = response.text.lower()
+    snippet = build_snippet(response.text)
+    duration_ms = round(duration * 1000, 2)
 
-    details["action"] = action
-    details["method"] = method
-    details["inputs"] = inputs
-    return details
+    for error in SQL_ERRORS:
+        if error in res_text:
+            findings.append({
+                "type": f"Error-Based SQLi{context_label}",
+                "payload_used": payload,
+                "severity": "Critical",
+                "description": f"Database error leaked at {request_url}: '{error}'",
+                "request_url": request_url,
+                "request_method": request_method,
+                "status_code": response.status_code,
+                "response_time_ms": duration_ms,
+                "response_snippet": snippet,
+                "confirmed": True,
+            })
+            break
+
+    if duration > 4.5 and ("sleep" in payload.lower() or "delay" in payload.lower()):
+        findings.append({
+            "type": f"Time-Based Blind SQLi{context_label}",
+            "payload_used": payload,
+            "severity": "Critical",
+            "description": f"Server at {request_url} delayed response by {round(duration, 2)}s",
+            "request_url": request_url,
+            "request_method": request_method,
+            "status_code": response.status_code,
+            "response_time_ms": duration_ms,
+            "response_snippet": snippet,
+            "confirmed": True,
+        })
+    return findings
+
 
 def run_sqli_scan(target_url: str, cookies: dict = None) -> dict:
     details = []
     session = requests.Session()
     session.headers["User-Agent"] = "VULKN_Scanner/1.0"
-    
     if cookies:
         session.cookies.update(cookies)
-    
-    print(f"[*] Starting SQLi Scan on: {target_url}")
 
     parsed_url = urlparse(target_url)
     query_params = parse_qs(parsed_url.query)
-    
+
     if query_params:
         for payload in PAYLOADS:
             for key, values in query_params.items():
@@ -78,50 +105,24 @@ def run_sqli_scan(target_url: str, cookies: dict = None) -> dict:
                 malicious_params[key] = [val]
                 malicious_query = urlencode(malicious_params, doseq=True)
                 test_url = urlunparse(list(parsed_url[:4]) + [malicious_query] + list(parsed_url[5:]))
-                
                 try:
-                    print(f"[?] Testing: {test_url}")
-                    
                     start_time = time.time()
                     response = session.get(test_url, timeout=10, verify=False)
-                    end_time = time.time()
-                    
-                    res_text = response.text.lower()
-                    
-                    for error in SQL_ERRORS:
-                        if error in res_text:
-                            print(f"[!] VULNERABILITY FOUND: {error}")
-                            details.append({
-                                "type": "Error-Based SQLi",
-                                "payload_used": val,
-                                "severity": "Critical",
-                                "description": f"Database error leaked: '{error}'"
-                            })
-                            break
-                    
-                    duration = end_time - start_time
-                    if duration > 4.5 and ("sleep" in payload.lower() or "delay" in payload.lower()):
-                        print(f"[!] TIME-BASED VULNERABILITY FOUND: {duration}s")
-                        details.append({
-                            "type": "Time-Based Blind SQLi",
-                            "payload_used": payload,
-                            "severity": "Critical",
-                            "description": f"Server delayed response by {round(duration, 2)}s"
-                        })
-
-                except Exception as e:
-                    print(f"[!] Request failed: {e}")
+                    duration = time.time() - start_time
+                    details.extend(
+                        _check_sqli_response(response, duration, val, test_url, "GET", "")
+                    )
+                except requests.RequestException:
                     continue
 
     try:
         response = session.get(target_url, timeout=5, verify=False)
         soup = BeautifulSoup(response.content, "lxml")
-        forms = soup.find_all("form")
-        
-        for form in forms:
-            form_details = get_form_details(form)
+        for form in soup.find_all("form"):
+            form_details = extract_form_details(form)
             form_url = urljoin(target_url, form_details["action"])
-            
+            method = form_details["method"].upper()
+
             for payload in PAYLOADS:
                 data = {}
                 for input_data in form_details["inputs"]:
@@ -136,37 +137,21 @@ def run_sqli_scan(target_url: str, cookies: dict = None) -> dict:
                         res = session.post(form_url, data=data, timeout=10, verify=False)
                     else:
                         res = session.get(form_url, params=data, timeout=10, verify=False)
-                    end_time = time.time()
-                    
-                    res_text = res.text.lower()
-                    
-                    for error in SQL_ERRORS:
-                        if error in res_text:
-                            details.append({
-                                "type": "Error-Based SQLi (Form Input)",
-                                "payload_used": payload,
-                                "severity": "Critical",
-                                "description": f"Form at {form_url} is vulnerable. Matched signature: '{error}'"
-                            })
-                            break
-                            
-                    if (end_time - start_time) > 4.5 and ("delay" in payload.lower() or "sleep" in payload.lower()):
-                        details.append({
-                            "type": "Time-Based Blind SQLi (Form Input)",
-                            "payload_used": payload,
-                            "severity": "Critical",
-                            "description": f"Form at {form_url} delayed response by > 5 seconds."
-                        })
+                    duration = time.time() - start_time
+                    details.extend(
+                        _check_sqli_response(
+                            res, duration, payload, form_url, method, " (Form Input)"
+                        )
+                    )
                 except requests.RequestException:
                     continue
-                    
-    except requests.RequestException as e:
-        pass 
+    except requests.RequestException:
+        pass
 
-    unique_details = [dict(t) for t in {tuple(d.items()) for d in details}]
+    unique_details = dedupe_findings(details)
     return {
         "scanner_name": "Advanced SQL Injection Engine",
         "target_url": target_url,
         "vulnerabilities_found": len(unique_details),
-        "details": unique_details
+        "details": unique_details,
     }

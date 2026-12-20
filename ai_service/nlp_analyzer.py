@@ -26,9 +26,16 @@ load_nlp()
 # spaCy handles general NER; regex handles security patterns
 
 DB_NAME_PATTERNS = [
-    r'\bmysql\b', r'\bpostgresql\b', r'\bpostgres\b', r'\bsqlite\b',
-    r'\boracle\b', r'\bmssql\b', r'\bsql server\b', r'\bmongodb\b',
-    r'\bredis\b', r'\bmariadb\b',
+    r'(?<![a-z0-9])mysql(?![a-z0-9])',
+    r'(?<![a-z0-9])postgresql(?![a-z0-9])',
+    r'(?<![a-z0-9])postgres(?![a-z0-9])',
+    r'(?<![a-z0-9])sqlite3?(?![a-z0-9])',
+    r'(?<![a-z0-9])oracle(?![a-z0-9])',
+    r'(?<![a-z0-9])mssql(?![a-z0-9])',
+    r'(?<![a-z0-9])sql server(?![a-z0-9])',
+    r'(?<![a-z0-9])mongodb(?![a-z0-9])',
+    r'(?<![a-z0-9])redis(?![a-z0-9])',
+    r'(?<![a-z0-9])mariadb(?![a-z0-9])',
 ]
 
 FILE_PATH_PATTERNS = [

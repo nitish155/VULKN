@@ -26,6 +26,8 @@ CVSS_BASE = {
     "PathTraversal": 7.5,   # Path/directory traversal
     "DirTraversal":  7.5,   # Same as PathTraversal
     "CSRF":          6.5,   # Cross-Site Request Forgery
+    "WeakAuth":      7.5,   # Cleartext login / exposed secrets / weak session
+    "Headers":       4.3,   # Missing security headers / banner disclosure
 }
 
 
